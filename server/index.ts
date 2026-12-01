@@ -6,6 +6,7 @@ import { createServer } from "http";
 import { startSyncScheduler, stopSyncScheduler } from "./lib/sync-scheduler";
 import { closeDatabase, db } from "./db";
 import { pruneExpiredAttempts } from "./admin-auth";
+import { assertEncryptionReady } from "./lib/crypto";
 import { sql } from "drizzle-orm";
 
 const REQUIRED_ENV_VARS = [
@@ -13,11 +14,6 @@ const REQUIRED_ENV_VARS = [
 ] as const;
 
 const CONDITIONAL_ENV_VARS: Array<{ name: string; condition: () => boolean; message: string }> = [
-  {
-    name: "ENCRYPTION_SALT",
-    condition: () => process.env.NODE_ENV === "production",
-    message: "ENCRYPTION_SALT is required in production for PII encryption",
-  },
   {
     name: "HOST_URL",
     condition: () => process.env.NODE_ENV === "production",
@@ -32,6 +28,13 @@ const CONDITIONAL_ENV_VARS: Array<{ name: string; condition: () => boolean; mess
 
 function validateEnvironment(): void {
   const missing: string[] = [];
+
+  try {
+    assertEncryptionReady();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "ENCRYPTION_SALT is required in production for PII encryption";
+    missing.push(`ENCRYPTION_SALT (${message})`);
+  }
 
   if (!process.env.DATABASE_URL && !process.env.NEON_SECRET) {
     missing.push("DATABASE_URL or NEON_SECRET (at least one database connection is required)");
