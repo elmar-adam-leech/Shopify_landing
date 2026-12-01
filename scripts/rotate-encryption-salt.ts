@@ -30,7 +30,12 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : "Rotation failed");
+main().catch((error: unknown) => {
+  const name = error instanceof Error ? error.name : "Error";
+  const rawCode = typeof error === "object" && error !== null && "code" in error
+    ? (error as { code?: unknown }).code
+    : undefined;
+  const code = typeof rawCode === "string" && /^[A-Za-z0-9_.:-]+$/.test(rawCode) ? rawCode : "";
+  console.error(code ? `${name} ${code}` : name);
   process.exit(1);
 });

@@ -102,20 +102,18 @@ Preferred communication style: Simple, everyday language.
 
 ### Encryption salt rotation
 
-`ENCRYPTION_SALT` is an input to the PII key. It belongs in Replit Secrets, not in `.replit` or any other committed file. Making this repository private does not un-leak a salt that was already public: anyone who cloned it still has the old value. Rotate the salt. A history rewrite is not a substitute.
+`ENCRYPTION_SALT` is an input to the PII key. It belongs in Replit Secrets, not in `.replit` or any other committed file. The value that was committed is compromised. It remains in git history, in the pull request diff that deletes it, and in any fork or clone taken while the repository was public. Making the repository private does not remove those copies. A salt is not a secret by itself: reading ciphertext still requires `SHOPIFY_API_SECRET`. Leave that secret unchanged until `ENCRYPTION_SALT_PREVIOUS` is removed. Rotate the salt anyway so the published value is no longer in use. A history rewrite is not a substitute.
 
-New writes use `ENCRYPTION_SALT` only. Reads try that salt, then `ENCRYPTION_SALT_PREVIOUS` if the current salt fails authentication. Leave `SHOPIFY_API_SECRET` unchanged until the rotation is finished and `ENCRYPTION_SALT_PREVIOUS` has been removed. Production refuses to start, and refuses to encrypt, when `ENCRYPTION_SALT` is missing.
+New writes use `ENCRYPTION_SALT` only. Reads try that salt, then `ENCRYPTION_SALT_PREVIOUS` only when the failure is a GCM authentication failure. Any other decrypt error stops the read. Leave `SHOPIFY_API_SECRET` unchanged until the rotation is finished and `ENCRYPTION_SALT_PREVIOUS` has been removed. Production refuses to start, and refuses to encrypt, when `ENCRYPTION_SALT` is missing.
 
 Runbook, in order:
 
-1. Generate a new salt on your machine. Do not commit it, paste it into chat, or put it back in `.replit`.
-   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-2. In the Replit Secrets UI, set `ENCRYPTION_SALT` to that new value and `ENCRYPTION_SALT_PREVIOUS` to the salt production is using today. Leave `SHOPIFY_API_SECRET` unchanged.
-3. Deploy this revision. The salt line is gone from `.replit`, so a deploy cannot write the old salt back.
-4. Dry-run the rewrite. This only prints counts. `npm run rotate-encryption-salt` (the same as `--dry-run`).
-5. Apply it with `npm run rotate-encryption-salt -- --apply`. The script walks one store at a time, in batches. It re-encrypts form PII fields (phone, email, and name fields) and `call_logs.from_number`. Values that already decrypt with the new salt are skipped. Legacy plaintext is encrypted. A row that fails with both salts is left unchanged, and only its row id is logged. The script is safe to re-run.
-6. Sample-verify. Run the dry-run again. Rows to write should be 0 and failed row ids should be none. Open a form submission and a call log in the app and confirm the values still show.
-7. Remove `ENCRYPTION_SALT_PREVIOUS` from Replit Secrets and restart. Dry-run once more. Failed row ids should stay none. Reads now use only the new salt.
+1. Set both secrets before deploy. Generate a new salt locally and do not commit it, paste it into chat, or put it in `.replit`: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. In the Replit Secrets UI, set `ENCRYPTION_SALT` to that new value and `ENCRYPTION_SALT_PREVIOUS` to the salt production is using today. Leave `SHOPIFY_API_SECRET` unchanged.
+2. Merge and deploy this revision. The salt line is gone from `.replit`, so a deploy cannot write the old salt back.
+3. Dry-run the rewrite as soon as that deploy is the running app. This only prints counts: `npm run rotate-encryption-salt`.
+4. Apply it back to back with that deploy: `npm run rotate-encryption-salt -- --apply`. Do this only after this revision is live. Applying earlier, while the running app still encrypts and decrypts with the previous salt alone, makes those rows unreadable. The script walks one store at a time, in batches. It re-encrypts form PII fields (phone, email, and name fields) and `call_logs.from_number`. Values that already decrypt with the new salt are skipped. Legacy plaintext is encrypted. A row that fails with both salts is left unchanged, and only its row id is logged. The script is safe to re-run.
+5. Verify. Run the dry-run again. Rows to write should be 0 and failed row ids should be none. Open a form submission and a call log in the app and confirm the values still show.
+6. Remove `ENCRYPTION_SALT_PREVIOUS` from Replit Secrets and restart. Dry-run once more. Failed row ids should stay none. Reads now use only the new salt.
 
 Shopify admin tokens and Twilio credentials are not encrypted with this salt. This rewrite does not touch them.
 

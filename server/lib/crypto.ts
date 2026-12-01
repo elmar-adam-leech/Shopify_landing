@@ -32,6 +32,24 @@ const PRODUCTION_SALT_ERROR = "ENCRYPTION_SALT is required in production for PII
  * does not run scrypt twice for one salt.
  */
 const derivedKeyCache = new Map<string, Buffer>();
+let decryptionFailures = 0;
+
+export function decryptionFailureCount(): number {
+  return decryptionFailures;
+}
+
+export function resetDecryptionFailureCount(): void {
+  decryptionFailures = 0;
+}
+
+function noteDecryptionFailure(): void {
+  decryptionFailures += 1;
+  console.warn("[crypto] decrypt-auth-failed");
+}
+
+function isGcmAuthFailure(error: unknown): boolean {
+  return error instanceof Error && error.message === "Unsupported state or unable to authenticate data";
+}
 
 export function clearDerivedKeyCache(): void {
   derivedKeyCache.clear();
@@ -96,23 +114,30 @@ export function encryptPiiWithSalt(plaintext: string, storeId: string, salt: str
   }
 }
 
-/** Decrypt with one salt. Returns null on GCM failure or a bad key. */
+/**
+ * Decrypt with one salt.
+ * Returns null only when GCM authentication fails (wrong salt or a bad tag).
+ * Any other error is rethrown.
+ */
 export function decryptPiiWithSalt(ciphertext: string, storeId: string, salt: string): string | null {
   if (!ciphertext || !storeId || !salt || !isEncryptedPiiValue(ciphertext)) return null;
-  try {
-    const [ivHex, authTagHex, encrypted] = ciphertext.split(":");
-    const key = deriveKey(storeId, salt);
-    const iv = Buffer.from(ivHex, "hex");
-    const authTag = Buffer.from(authTagHex, "hex");
-    if (iv.length !== IV_LENGTH || authTag.length !== AUTH_TAG_LENGTH) return null;
+  const [ivHex, authTagHex, encrypted] = ciphertext.split(":");
+  const key = deriveKey(storeId, salt);
+  const iv = Buffer.from(ivHex, "hex");
+  const authTag = Buffer.from(authTagHex, "hex");
+  if (iv.length !== IV_LENGTH || authTag.length !== AUTH_TAG_LENGTH) {
+    throw new Error("Invalid ciphertext encoding");
+  }
 
-    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
-    decipher.setAuthTag(authTag);
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
+  decipher.setAuthTag(authTag);
+  try {
     let decrypted = decipher.update(encrypted, "hex", "utf8");
     decrypted += decipher.final("utf8");
     return decrypted;
-  } catch {
-    return null;
+  } catch (error) {
+    if (isGcmAuthFailure(error)) return null;
+    throw error;
   }
 }
 
@@ -143,9 +168,9 @@ export function encryptPII(plaintext: string | null | undefined, storeId: string
 }
 
 /**
- * Decrypts PII. Tries ENCRYPTION_SALT, then ENCRYPTION_SALT_PREVIOUS when GCM
- * authentication fails. Values that are not iv:tag:ciphertext are returned
- * unchanged so legacy plaintext rows still read.
+ * Decrypts PII. Tries ENCRYPTION_SALT, then ENCRYPTION_SALT_PREVIOUS only when
+ * the current salt fails GCM authentication. Other decrypt errors propagate.
+ * Values that are not iv:tag:ciphertext are returned unchanged.
  */
 export function decryptPII(ciphertext: string | null | undefined, storeId: string): string | null {
   if (ciphertext === null || ciphertext === undefined || ciphertext === "") {
@@ -165,6 +190,7 @@ export function decryptPII(ciphertext: string | null | undefined, storeId: strin
     if (process.env.NODE_ENV === "production") {
       throw new Error(PRODUCTION_SALT_ERROR);
     }
+    console.error("[crypto] Refusing to decrypt without ENCRYPTION_SALT");
     return null;
   }
 
@@ -177,6 +203,7 @@ export function decryptPII(ciphertext: string | null | undefined, storeId: strin
     if (old !== null) return old;
   }
 
+  noteDecryptionFailure();
   return null;
 }
 

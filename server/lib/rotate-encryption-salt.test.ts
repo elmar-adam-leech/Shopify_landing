@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { decryptPiiWithSalt, encryptPiiWithSalt, clearDerivedKeyCache } from "./crypto";
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { clearDerivedKeyCache, decryptPiiWithSalt, encryptPiiWithSalt } from "./crypto.ts";
 import {
   formatRotationSummary,
   parseRotationArgs,
@@ -8,7 +9,7 @@ import {
   type CallLogRotationRow,
   type FormSubmissionRotationRow,
   type RotationStore,
-} from "./rotate-encryption-salt";
+} from "./rotate-encryption-salt.ts";
 
 const CURRENT = "fake-encryption-salt-current";
 const PREVIOUS = "fake-encryption-salt-previous";
@@ -44,7 +45,7 @@ function memoryStore(seed: { forms: FormSubmissionRotationRow[]; calls: CallLogR
       const ids = new Set<string>();
       for (const row of forms) ids.add(row.storeId);
       for (const row of calls) ids.add(row.storeId);
-      return [...ids].sort();
+      return Array.from(ids).sort();
     },
     async loadFormSubmissions(storeId, afterId, limit) {
       loads.push(`form:${storeId}`);
@@ -81,14 +82,14 @@ function memoryStore(seed: { forms: FormSubmissionRotationRow[]; calls: CallLogR
 
 describe("parseRotationArgs", () => {
   it("defaults to dry-run", () => {
-    expect(parseRotationArgs([]).apply).toBe(false);
-    expect(parseRotationArgs(["--dry-run"]).apply).toBe(false);
-    expect(parseRotationArgs(["--apply"]).apply).toBe(true);
+    assert.equal(parseRotationArgs([]).apply, false);
+    assert.equal(parseRotationArgs(["--dry-run"]).apply, false);
+    assert.equal(parseRotationArgs(["--apply"]).apply, true);
   });
 
   it("rejects conflicting or unknown flags", () => {
-    expect(() => parseRotationArgs(["--apply", "--dry-run"])).toThrow(/only one/);
-    expect(() => parseRotationArgs(["--force"])).toThrow(/Unknown argument/);
+    assert.throws(() => parseRotationArgs(["--apply", "--dry-run"]), /only one/);
+    assert.throws(() => parseRotationArgs(["--force"]), /Unknown argument/);
   });
 });
 
@@ -98,32 +99,33 @@ describe("runSaltRotation", () => {
   it("re-encrypts previous-salt ciphertext so it decrypts with the new salt only", async () => {
     const email = encryptPiiWithSalt(SAMPLE, STORE_A, PREVIOUS);
     const fromNumber = encryptPiiWithSalt("+15555550100", STORE_A, PREVIOUS);
-    expect(email && fromNumber).toBeTruthy();
+    assert.ok(email && fromNumber);
     const mem = memoryStore({
       forms: [{
         id: "form-1",
         storeId: STORE_A,
-        data: { email: email as string, note: "keep-me" },
+        data: { email, note: "keep-me" },
       }],
-      calls: [{ id: "call-1", storeId: STORE_A, fromNumber: fromNumber as string }],
+      calls: [{ id: "call-1", storeId: STORE_A, fromNumber }],
     });
 
     const summary = await runSaltRotation(mem.store, { apply: true, batchSize: 10, salts });
 
-    expect(summary.formRowsWritten).toBe(1);
-    expect(summary.callRowsWritten).toBe(1);
-    expect(summary.failedRowIds).toEqual([]);
-    expect(mem.forms[0].data?.note).toBe("keep-me");
-    expect(decryptPiiWithSalt(String(mem.forms[0].data?.email), STORE_A, CURRENT)).toBe(SAMPLE);
-    expect(decryptPiiWithSalt(String(mem.forms[0].data?.email), STORE_A, PREVIOUS)).toBeNull();
-    expect(decryptPiiWithSalt(mem.calls[0].fromNumber, STORE_A, CURRENT)).toBe("+15555550100");
-    expect(decryptPiiWithSalt(mem.calls[0].fromNumber, STORE_A, PREVIOUS)).toBeNull();
+    assert.equal(summary.formRowsWritten, 1);
+    assert.equal(summary.callRowsWritten, 1);
+    assert.deepEqual(summary.failedRowIds, []);
+    assert.equal(mem.forms[0].data?.note, "keep-me");
+    assert.equal(decryptPiiWithSalt(String(mem.forms[0].data?.email), STORE_A, CURRENT), SAMPLE);
+    assert.equal(decryptPiiWithSalt(String(mem.forms[0].data?.email), STORE_A, PREVIOUS), null);
+    assert.equal(decryptPiiWithSalt(mem.calls[0].fromNumber, STORE_A, CURRENT), "+15555550100");
+    assert.equal(decryptPiiWithSalt(mem.calls[0].fromNumber, STORE_A, PREVIOUS), null);
   });
 
   it("is idempotent when run again", async () => {
     const email = encryptPiiWithSalt(SAMPLE, STORE_A, PREVIOUS);
+    assert.ok(email);
     const mem = memoryStore({
-      forms: [{ id: "form-1", storeId: STORE_A, data: { email: email as string } }],
+      forms: [{ id: "form-1", storeId: STORE_A, data: { email } }],
       calls: [],
     });
 
@@ -131,42 +133,43 @@ describe("runSaltRotation", () => {
     const first = String(mem.forms[0].data?.email);
     const again = await runSaltRotation(mem.store, { apply: true, batchSize: 10, salts });
 
-    expect(again.formRowsToWrite).toBe(0);
-    expect(again.formRowsWritten).toBe(0);
-    expect(again.failedRowIds).toEqual([]);
-    expect(again.alreadyCurrent).toBe(1);
-    expect(mem.saves).toEqual(["form:form-1"]);
-    expect(mem.forms[0].data?.email).toBe(first);
-    expect(decryptPiiWithSalt(first, STORE_A, CURRENT)).toBe(SAMPLE);
+    assert.equal(again.formRowsToWrite, 0);
+    assert.equal(again.formRowsWritten, 0);
+    assert.deepEqual(again.failedRowIds, []);
+    assert.equal(again.alreadyCurrent, 1);
+    assert.deepEqual(mem.saves, ["form:form-1"]);
+    assert.equal(mem.forms[0].data?.email, first);
+    assert.equal(decryptPiiWithSalt(first, STORE_A, CURRENT), SAMPLE);
   });
 
   it("leaves a row that fails both salts and logs only its id", async () => {
     const email = encryptPiiWithSalt(SAMPLE, STORE_A, UNRELATED);
+    assert.ok(email);
     const mem = memoryStore({
-      forms: [{ id: "form-9", storeId: STORE_A, data: { email: email as string, city: "Ada" } }],
+      forms: [{ id: "form-9", storeId: STORE_A, data: { email, city: "Ada" } }],
       calls: [],
     });
 
     const dry = await runSaltRotation(mem.store, { apply: false, batchSize: 10, salts });
-    expect(dry.mode).toBe("dry-run");
-    expect(dry.failedRowIds).toEqual(["form-9"]);
-    expect(dry.formRowsWritten).toBe(0);
-    expect(mem.saves).toEqual([]);
-    expect(mem.forms[0].data?.email).toBe(email);
+    assert.equal(dry.mode, "dry-run");
+    assert.deepEqual(dry.failedRowIds, ["form-9"]);
+    assert.equal(dry.formRowsWritten, 0);
+    assert.deepEqual(mem.saves, []);
+    assert.equal(mem.forms[0].data?.email, email);
 
     const applied = await runSaltRotation(mem.store, { apply: true, batchSize: 10, salts });
-    expect(applied.failedRowIds).toEqual(["form-9"]);
-    expect(applied.formRowsToWrite).toBe(0);
-    expect(mem.saves).toEqual([]);
-    expect(mem.forms[0].data?.email).toBe(email);
-    expect(mem.forms[0].data?.city).toBe("Ada");
+    assert.deepEqual(applied.failedRowIds, ["form-9"]);
+    assert.equal(applied.formRowsToWrite, 0);
+    assert.deepEqual(mem.saves, []);
+    assert.equal(mem.forms[0].data?.email, email);
+    assert.equal(mem.forms[0].data?.city, "Ada");
 
     const text = formatRotationSummary(applied);
-    expect(text).toContain("form-9");
-    expect(text).not.toContain(SAMPLE);
-    expect(text).not.toContain(CURRENT);
-    expect(text).not.toContain(PREVIOUS);
-    expect(text).not.toContain(UNRELATED);
+    assert.equal(text.includes("form-9"), true);
+    assert.equal(text.includes(SAMPLE), false);
+    assert.equal(text.includes(CURRENT), false);
+    assert.equal(text.includes(PREVIOUS), false);
+    assert.equal(text.includes(UNRELATED), false);
   });
 
   it("encrypts legacy plaintext and does not write on dry-run", async () => {
@@ -176,18 +179,18 @@ describe("runSaltRotation", () => {
     });
 
     const dry = await runSaltRotation(mem.store, { apply: false, batchSize: 10, salts });
-    expect(dry.formRowsToWrite).toBe(1);
-    expect(dry.callRowsToWrite).toBe(1);
-    expect(dry.formRowsWritten).toBe(0);
-    expect(dry.legacyPlaintext).toBe(2);
-    expect(mem.saves).toEqual([]);
-    expect(mem.forms[0].data?.email).toBe(SAMPLE);
+    assert.equal(dry.formRowsToWrite, 1);
+    assert.equal(dry.callRowsToWrite, 1);
+    assert.equal(dry.formRowsWritten, 0);
+    assert.equal(dry.legacyPlaintext, 2);
+    assert.deepEqual(mem.saves, []);
+    assert.equal(mem.forms[0].data?.email, SAMPLE);
 
     const applied = await runSaltRotation(mem.store, { apply: true, batchSize: 10, salts });
-    expect(applied.formRowsWritten).toBe(1);
-    expect(applied.callRowsWritten).toBe(1);
-    expect(decryptPiiWithSalt(String(mem.forms[0].data?.email), STORE_A, CURRENT)).toBe(SAMPLE);
-    expect(decryptPiiWithSalt(mem.calls[0].fromNumber, STORE_A, CURRENT)).toBe("+15555550101");
+    assert.equal(applied.formRowsWritten, 1);
+    assert.equal(applied.callRowsWritten, 1);
+    assert.equal(decryptPiiWithSalt(String(mem.forms[0].data?.email), STORE_A, CURRENT), SAMPLE);
+    assert.equal(decryptPiiWithSalt(mem.calls[0].fromNumber, STORE_A, CURRENT), "+15555550101");
   });
 
   it("walks one store at a time in batches", async () => {
@@ -206,17 +209,18 @@ describe("runSaltRotation", () => {
     const formLoads = mem.loads.filter((entry) => entry.startsWith("form:"));
     const firstOtherStore = formLoads.findIndex((entry) => entry === `form:${STORE_B}`);
     const lastFirstStore = formLoads.lastIndexOf(`form:${STORE_A}`);
-    expect(lastFirstStore).toBeGreaterThanOrEqual(0);
-    expect(firstOtherStore).toBeGreaterThan(lastFirstStore);
-    expect(formLoads.filter((entry) => entry === `form:${STORE_A}`).length).toBeGreaterThan(1);
+    assert.ok(lastFirstStore >= 0);
+    assert.ok(firstOtherStore > lastFirstStore);
+    assert.ok(formLoads.filter((entry) => entry === `form:${STORE_A}`).length > 1);
   });
 });
 
 describe("rotatePiiValue", () => {
   it("skips values that already use the new salt", () => {
     const cipher = encryptPiiWithSalt(SAMPLE, STORE_A, CURRENT);
+    assert.ok(cipher);
     const result = rotatePiiValue(cipher, STORE_A, { current: CURRENT, previous: PREVIOUS });
-    expect(result.action).toBe("already-current");
-    expect(result.value).toBe(cipher);
+    assert.equal(result.action, "already-current");
+    assert.equal(result.value, cipher);
   });
 });
