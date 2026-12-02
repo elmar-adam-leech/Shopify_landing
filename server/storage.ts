@@ -39,10 +39,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, max, and, gte, lte, sql, count, ilike, or } from "drizzle-orm";
-import { encryptPIIFields, decryptPIIFields } from "./lib/crypto";
-
-// PII fields to encrypt/decrypt in form submission data
-const FORM_PII_FIELDS = ["phone", "email", "first_name", "last_name", "firstName", "lastName", "name", "Phone", "Email", "Name"];
+import { encryptPIIFields, decryptPIIFields, PII_FIELD_NAMES } from "./lib/crypto";
 
 /** Storage interface defining all CRUD operations for the application. */
 export type PageMetadata = {
@@ -322,7 +319,7 @@ export class DatabaseStorage implements IStorage {
       if (submission.data && submission.storeId) {
         return {
           ...submission,
-          data: decryptPIIFields(submission.data as Record<string, any>, submission.storeId, FORM_PII_FIELDS),
+          data: decryptPIIFields(submission.data as Record<string, any>, submission.storeId, PII_FIELD_NAMES),
         };
       }
       return submission;
@@ -348,7 +345,7 @@ export class DatabaseStorage implements IStorage {
       encryptedData = encryptPIIFields(
         submission.data as Record<string, any>,
         submission.storeId,
-        FORM_PII_FIELDS
+        PII_FIELD_NAMES
       );
     }
     
@@ -361,7 +358,7 @@ export class DatabaseStorage implements IStorage {
     if (result.data && result.storeId) {
       return {
         ...result,
-        data: decryptPIIFields(result.data as Record<string, any>, result.storeId, FORM_PII_FIELDS),
+        data: decryptPIIFields(result.data as Record<string, any>, result.storeId, PII_FIELD_NAMES),
       };
     }
     return result;

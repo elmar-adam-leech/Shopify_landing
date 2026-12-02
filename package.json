@@ -8,6 +8,8 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
+    "test": "tsx --test server/lib/crypto.test.ts server/lib/rotate-encryption-salt.test.ts",
+    "rotate-encryption-salt": "tsx scripts/rotate-encryption-salt.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {

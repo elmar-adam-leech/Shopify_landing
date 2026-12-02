@@ -81,11 +81,12 @@ Preferred communication style: Simple, everyday language.
 ### Required Environment Variables
 - `DATABASE_URL` — PostgreSQL connection string
 - `SESSION_SECRET` — Secret for admin session cookies
-- `ENCRYPTION_SALT` — (required in production) Salt for PII encryption
+- `ENCRYPTION_SALT` — (required in production) scrypt salt for PII encryption. Set it in Replit Secrets. Do not commit it.
 - `HOST_URL` — (required in production) Public URL of the app (e.g., `https://app.example.com`); prevents localhost fallbacks in OAuth redirects
 
 ### Optional Environment Variables
-- `SHOPIFY_API_KEY` / `SHOPIFY_API_SECRET` — Shopify OAuth (app disabled without these)
+- `SHOPIFY_API_KEY` / `SHOPIFY_API_SECRET` — Shopify OAuth (app disabled without these). `SHOPIFY_API_SECRET` is also the other input to PII key derivation. Leave it unchanged while a salt rotation is in progress.
+- `ENCRYPTION_SALT_PREVIOUS` — previous PII salt. Set only during a rotation, then remove it.
 - `SHOPIFY_APP_HANDLE` — Shopify admin redirect handle
 - `SHOPIFY_SCOPES` — Comma-separated OAuth scopes
 - `SHOPIFY_STORE_URL` — Default store URL for legacy single-tenant mode
@@ -98,6 +99,23 @@ Preferred communication style: Simple, everyday language.
   - `BROWSERLESS_TOKEN` — required when provider is `browserless`
   - `MICROLINK_API_KEY` — optional when provider is `microlink` (sent as `x-api-key`); the anonymous tier works for low traffic
   - `playwright` requires the `playwright` npm package to be installed
+
+### Encryption salt rotation
+
+`ENCRYPTION_SALT` is an input to the PII key. It belongs in Replit Secrets, not in `.replit` or any other committed file. The value that was committed is compromised. It remains in git history, in the pull request diff that deletes it, and in any fork or clone taken while the repository was public. Making the repository private does not remove those copies. A salt is not a secret by itself: reading ciphertext still requires `SHOPIFY_API_SECRET`. Leave that secret unchanged until `ENCRYPTION_SALT_PREVIOUS` is removed. Rotate the salt anyway so the published value is no longer in use. A history rewrite is not a substitute.
+
+New writes use `ENCRYPTION_SALT` only. Reads try that salt, then `ENCRYPTION_SALT_PREVIOUS` only when the failure is a GCM authentication failure. Any other decrypt error stops the read. Leave `SHOPIFY_API_SECRET` unchanged until the rotation is finished and `ENCRYPTION_SALT_PREVIOUS` has been removed. Production refuses to start, and refuses to encrypt, when `ENCRYPTION_SALT` is missing.
+
+Runbook, in order:
+
+1. Set both secrets before deploy. Generate a new salt locally and do not commit it, paste it into chat, or put it in `.replit`: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. In the Replit Secrets UI, set `ENCRYPTION_SALT` to that new value and `ENCRYPTION_SALT_PREVIOUS` to the salt production is using today. Leave `SHOPIFY_API_SECRET` unchanged.
+2. Merge and deploy this revision. The salt line is gone from `.replit`, so a deploy cannot write the old salt back.
+3. Dry-run the rewrite as soon as that deploy is the running app. This only prints counts: `npm run rotate-encryption-salt`.
+4. Apply it back to back with that deploy: `npm run rotate-encryption-salt -- --apply`. Do this only after this revision is live. Applying earlier, while the running app still encrypts and decrypts with the previous salt alone, makes those rows unreadable. The script walks one store at a time, in batches. It re-encrypts form PII fields (phone, email, and name fields) and `call_logs.from_number`. Values that already decrypt with the new salt are skipped. Legacy plaintext is encrypted. A row that fails with both salts is left unchanged, and only its row id is logged. The script is safe to re-run.
+5. Verify. Run the dry-run again. Rows to write should be 0 and failed row ids should be none. Open a form submission and a call log in the app and confirm the values still show.
+6. Remove `ENCRYPTION_SALT_PREVIOUS` from Replit Secrets and restart. Dry-run once more. Failed row ids should stay none. Reads now use only the new salt.
+
+Shopify admin tokens and Twilio credentials are not encrypted with this salt. This rewrite does not touch them.
 
 ### Health Check
 - `GET /health` — Returns `{ status, database, uptime, timestamp }`. Returns 503 if DB is unreachable.
